@@ -16,7 +16,9 @@ import { run } from '../collect.mjs';
 import { MM, TK, VT, fakeClient, ReefError } from './fixtures.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CFG = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+const REAL = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+// Tamamlama testleri aynı günde birden çok tur simüle eder; günlük sınır geniş tutulan kopya kullanılır. Gerçek yapılandırma (günde 1 tur) REAL ile sınanır.
+const CFG = { ...REAL, limits: { ...REAL.limits, maxRunsPerDay: 3, maxCreditsPerDay: 330 } };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gap-'));
 const T1 = new Date('2026-11-05T03:00:00Z'); // 06:00 TR
 const T2 = new Date('2026-11-05T15:00:00Z'); // 18:00 TR (aynı gün)
@@ -408,7 +410,7 @@ test('yapılandırma: her kanalda tamamlama ayarları makul; en kötü tur harca
     assert.ok(g.retryNotFoundDays >= 1 && g.retryMarketplaceDays >= g.retryNotFoundDays, ch);
   }
   assert.ok(CFG.limits.gapCredits >= 1 && CFG.limits.gapCredits <= 40);
-  assert.ok(CFG.limits.maxCreditsPerRun * 2 <= CFG.limits.maxCreditsPerDay, 'iki tur günlük sınıra sığar');
+  assert.ok(REAL.limits.maxCreditsPerRun <= REAL.limits.maxCreditsPerDay, 'günde 1 tur: bir tur günlük sınıra sığar');
 });
 
 // Gerçek yanıtlardan (ReefAPI mediamarkt/search, 2026-11-09, barkodla arama): genel aramada eksik kalan iki ürün.

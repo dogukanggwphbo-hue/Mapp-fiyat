@@ -17,7 +17,10 @@ import * as vtc from '../collectors/vatan.mjs';
 import { linkItems, modelParts } from '../lib/link.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CFG = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+const REAL = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+// Motor davranışı testleri aynı günde birden çok tur simüle eder (fiyat değişimi, hata, tamamlama...). Bu yüzden onlarda günlük tur/kredi sınırı
+// geniş tutulan bir kopya kullanılır; GERÇEK yapılandırmanın (günde 1 tur) kendisi REAL ile ayrıca sınanır.
+const CFG = { ...REAL, limits: { ...REAL.limits, maxRunsPerDay: 3, maxCreditsPerDay: 330 } };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fiyat-'));
 const T1 = new Date('2026-11-05T03:00:00Z'); // 06:00 TR
 const T2 = new Date('2026-11-05T15:00:00Z'); // 18:00 TR
@@ -178,7 +181,25 @@ test('saklama süresi: 3 günden eski görülmemiş kayıt düşer', async () =>
   assert.ok(out.feed.items.some((i) => i.key === '8806099044916'));
 });
 
-test('günlük sınır: günde en fazla 3 tur, ertesi gün yeniden', async () => {
+test('günlük sınır (GERÇEK yapılandırma): günde 1 tur; aynı gün ikinci tur (yedek ya da geç kalan) sorgu yapmaz, ertesi gün yeniden çalışır', async () => {
+  assert.equal(REAL.limits.maxRunsPerDay, 1);
+  assert.ok(REAL.limits.maxCreditsPerDay >= REAL.limits.maxCreditsPerRun, 'günlük kredi sınırı bir turu karşılar');
+  assert.ok(REAL.limits.maxCreditsPerDay <= REAL.limits.maxCreditsPerRun, 'günde 1 tur: günlük kredi sınırı tur sınırından büyük olmamalı');
+  const dir = tmp();
+  const h = handlerFor({ mm: [MM.a57], tk: [TK.a57] });
+  const c1 = fakeClient(h), c2 = fakeClient(h), c3 = fakeClient(h);
+  const t1 = new Date('2026-11-05T10:57:00Z'); // 13:57 TR, 14:00 turu
+  const t2 = new Date('2026-11-05T11:27:00Z'); // 14:27 TR, yedek zaman
+  await run({ makeClient: () => c1, cfg: REAL, dir, now: t1, log: () => {} });
+  const second = await run({ makeClient: () => c2, cfg: REAL, dir, now: t2, log: () => {} });
+  assert.equal(second.skipped, 'tur-siniri');
+  assert.equal(c2.calls.length, 0); // ikinci turda API'ye hiç gidilmedi, kredi harcanmadı
+  assert.ok(c1.calls.length > 0);
+  await run({ makeClient: () => c3, cfg: REAL, dir, now: new Date('2026-11-06T10:57:00Z'), log: () => {} });
+  assert.ok(c3.calls.length > 0); // ertesi gün 14:00 turu çalışır
+});
+
+test('günlük sınır (motor mantığı, sınır 3 olarak ayarlı kopyayla): günde en fazla 3 tur, ertesi gün yeniden', async () => {
   const dir = tmp();
   const h = handlerFor({ mm: [MM.a57], tk: [TK.a57] });
   const Tm = new Date('2026-11-05T09:00:00Z'); // 12:00 TR
@@ -531,7 +552,7 @@ test('kapsam: telefon + tablet + giyilebilir + adaptör; en kötü durum kredi h
     for (const q of st.queries) if (CFG.scope.includes(q.scope)) worst += q.maxPages * st.creditsPerCall;
   }
   assert.ok(worst <= CFG.limits.maxCreditsPerRun, `en kötü tur ${worst} > ${CFG.limits.maxCreditsPerRun}`);
-  assert.ok(worst * CFG.limits.maxRunsPerDay <= CFG.limits.maxCreditsPerDay, `en kötü gün ${worst * CFG.limits.maxRunsPerDay}`);
+  assert.ok(worst * REAL.limits.maxRunsPerDay <= REAL.limits.maxCreditsPerDay, `en kötü gün ${worst * REAL.limits.maxRunsPerDay}`);
 });
 
 test('uçtan uca: tablet kaydı Web\'e Özel alanıyla yayına girer ve doğrulamadan geçer', async () => {
@@ -737,7 +758,7 @@ test('kredi tavanı (Vatan dâhil): en kötü tur ve gün sınırları aşmaz; g
     for (const q of st.queries) if (CFG.scope.includes(q.scope)) worst += q.maxPages * st.creditsPerCall;
   }
   assert.ok(worst <= CFG.limits.maxCreditsPerRun, `en kötü tur ${worst}`);
-  assert.ok(worst * CFG.limits.maxRunsPerDay <= CFG.limits.maxCreditsPerDay, `en kötü gün ${worst * CFG.limits.maxRunsPerDay}`);
+  assert.ok(worst * REAL.limits.maxRunsPerDay <= REAL.limits.maxCreditsPerDay, `en kötü gün ${worst * REAL.limits.maxRunsPerDay}`);
   const client = fakeClient(handlerFor());
   const dir = tmp();
   await run({ makeClient: () => client, cfg: CFG, dir, now: T1, log: () => {} });
